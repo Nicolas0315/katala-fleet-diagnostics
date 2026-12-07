@@ -1,0 +1,26 @@
+# repo-standardize が置いた標準の安全チェック。このリポの CI にはこの検査が無く、Actions の課金方針で
+# security CI も足さないため、ローカルの git hook で走らせる(既存のテスト用 CI はそのまま)。
+# いつ何を見るか:
+#   gitleaks  commit 時だけ。ステージした内容を見る(上流の hook は index を見るので、push 時に掛けても
+#             送るコミットは検査されない。--no-verify で飛ばしたコミットは検出しない)
+#   Semgrep   commit 時と push 時。commit ではステージしたファイル、push では送るコミットで変わったファイル
+# 有効化:
+#   1. pre-commit を入れる(どれか1つ): uv tool install pre-commit / pipx install pre-commit / brew install pre-commit
+#   2. pre-commit install --hook-type pre-commit --hook-type pre-push
+#   git config core.hooksPath が設定されていると 2 は "Cowardly refusing" で止まる。
+#     - global の hooksPath の hook が .git/hooks/ へ委譲する場合: GIT_CONFIG_GLOBAL=/dev/null を付けて 2 を実行する
+#     - リポ側で hooksPath を設定している場合: そこにある hook の中から
+#       `pre-commit run --hook-stage pre-commit` と `pre-commit run --hook-stage pre-push --from-ref origin/HEAD --to-ref HEAD` を呼ぶ
+# rev はタグではなくコミット SHA で固定する(タグは付け替えられる)。上げるときは SHA とタグ注釈を両方更新する。
+repos:
+  - repo: https://github.com/gitleaks/gitleaks
+    rev: 83d9cd684c87d95d656c1458ef04895a7f1cbd8e # frozen: v8.30.1
+    hooks:
+      - id: gitleaks
+        stages: [pre-commit]
+  - repo: https://github.com/semgrep/pre-commit
+    rev: c10f2d55ee931fe01984e21c0182aa36e27ff986 # frozen: v1.178.0
+    hooks:
+      - id: semgrep
+        args: ["--config", "p/default", "--error", "--skip-unknown-extensions", "--metrics=off"]
+        stages: [pre-commit, pre-push]
