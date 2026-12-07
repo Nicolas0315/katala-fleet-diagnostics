@@ -1,0 +1,5 @@
+self-hosted-runner:
+  labels:
+    - rtx5060ti
+    - diagnostics-macos
+    - diagnostics-windows

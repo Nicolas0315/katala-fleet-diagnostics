@@ -1,6 +1,6 @@
 # Katala Fleet Diagnostics
 
-フリートのシステム診断とディスク容量調査を一つの非公開 Git リポジトリで開発する。二つのツールは個別の Cargo マニフェストとロックファイルを使う。GitHub Actions は変更を一つの PR で検証する。
+フリートのシステム診断とディスク容量調査を一つの非公開 Git リポジトリで開発する。二つのツールは個別の Cargo マニフェストとロックファイルを使う。一つの PR で両ツールを変更できる。
 
 ## RSI System Analyzer
 
@@ -21,6 +21,12 @@ cargo +1.96.0 run --locked --manifest-path tools/fleetdu/Cargo.toml -- --help
 ```
 
 [使用方法](tools/fleetdu/README.md)
+
+## 検証環境
+
+内部 PR の Linux 検証はリポジトリ専用の使い捨て self-hosted ランナーで行う。RSI のテスト、レイヤー境界チェック、Gitleaks、Semgrep を実行する。
+
+macOS と Windows は各ツールの手順でローカル検証する。対象リポジトリに専用ランナーを用意した環境では、`Desktop verification` を手動実行できる。macOS は `diagnostics-macos`、Windows は `diagnostics-windows` ラベルを使う。どちらも Rust 1.96.0、ripgrep、C コンパイラー、CMake を準備する。Windows の境界スクリプトは PowerShell で実行する。
 
 ## 取り込み元
 

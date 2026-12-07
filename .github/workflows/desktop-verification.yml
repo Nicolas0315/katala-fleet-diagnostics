@@ -1,0 +1,53 @@
+name: Desktop verification
+
+on:
+  workflow_dispatch:
+    inputs:
+      platform:
+        description: Registered diagnostics runner platform
+        required: true
+        type: choice
+        options:
+          - macOS
+          - Windows
+
+permissions:
+  contents: read
+
+jobs:
+  verify-desktop:
+    if: github.event.repository.private
+    runs-on: ${{ inputs.platform == 'macOS' && fromJSON('["self-hosted","macOS","diagnostics-macos"]') || fromJSON('["self-hosted","Windows","diagnostics-windows"]') }}
+    timeout-minutes: 30
+    env:
+      CARGO_BUILD_JOBS: 2
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@4cda84d5c5c54efe2404f9d843567869ab1699d4
+        with:
+          toolchain: 1.96.0
+          components: rustfmt, clippy
+      - working-directory: tools/rsi-system-analyzer
+        run: cargo fmt --check
+      - working-directory: tools/rsi-system-analyzer
+        run: cargo clippy --locked --all-targets --all-features -- -D warnings
+      - working-directory: tools/rsi-system-analyzer
+        run: cargo test --locked --all
+      - name: Validate RSI boundary on macOS
+        if: runner.os == 'macOS'
+        working-directory: tools/rsi-system-analyzer
+        shell: bash
+        run: bash scripts/check-read-only-boundary.sh
+      - name: Validate RSI boundary on Windows
+        if: runner.os == 'Windows'
+        working-directory: tools/rsi-system-analyzer
+        shell: pwsh
+        run: ./scripts/check-read-only-boundary.ps1
+      - working-directory: tools/fleetdu
+        run: cargo fmt --all --check
+      - working-directory: tools/fleetdu
+        run: cargo clippy --locked --all-targets -- -D warnings
+      - working-directory: tools/fleetdu
+        run: cargo test --locked --all-targets
