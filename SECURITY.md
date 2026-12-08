@@ -1,5 +1,6 @@
-# Security Policy
+# Security policy
 
-## Reporting a Vulnerability
+認証情報、環境の実パス、ホスト名を Issue や PR に載せないでください。報告はリポジトリ管理者へ非公開で送ってください。
 
-Please report security vulnerabilities privately via [GitHub Security Advisories](https://github.com/Nicolas0315/katala-fleet-diagnostics/security/advisories/new) rather than opening a public issue.
+- [RSI System Analyzer](tools/rsi-system-analyzer/SECURITY.md)
+- [fleetdu](tools/fleetdu/SECURITY.md)
