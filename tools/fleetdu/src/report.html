@@ -1,0 +1,188 @@
+<title>Fleet Disk Map</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600&display=swap">
+<style>
+/* Layout: host switcher, volume gauges, then a radial disk map beside its children list, then detail tables. */
+:root {
+  --bg: #f5f6f8; --panel: #ffffff; --fg: #1b2230; --muted: #5d6779; --line: #dde1e8;
+  --accent: #2f5bd3; --warn: #b7791f; --crit: #c2412d; --ok: #2f855a;
+  --sans: "IBM Plex Sans", system-ui, -apple-system, "Segoe UI", sans-serif;
+  --mono: "IBM Plex Mono", ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  --ring-l: 58%;
+}
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) {
+  --bg: #11151c; --panel: #181e27; --fg: #e3e7ee; --muted: #93a0b4; --line: #2a3240;
+  --accent: #7d9cf0; --warn: #e2a64a; --crit: #ef7a62; --ok: #6cc596; --ring-l: 52%; color-scheme: dark } }
+:root[data-theme="dark"] {
+  --bg: #11151c; --panel: #181e27; --fg: #e3e7ee; --muted: #93a0b4; --line: #2a3240;
+  --accent: #7d9cf0; --warn: #e2a64a; --crit: #ef7a62; --ok: #6cc596; --ring-l: 52%; color-scheme: dark }
+body { background: var(--bg); color: var(--fg); font-family: var(--sans); font-size: 14px; line-height: 1.5;
+  padding-left: max(16px, env(safe-area-inset-left, 0px)); padding-right: max(16px, env(safe-area-inset-right, 0px)); padding-block: 20px 48px; }
+main { max-width: 1240px; margin: 0 auto; display: grid; gap: 20px; }
+h1 { font-size: 22px; font-weight: 600; margin: 0; letter-spacing: -0.01em; }
+h2 { font-size: 13px; font-weight: 600; margin: 0 0 10px; text-transform: uppercase; letter-spacing: 0.06em; color: var(--muted); }
+.num, td.r, .mono { font-family: var(--mono); font-variant-numeric: tabular-nums; }
+header { display: flex; flex-wrap: wrap; gap: 12px 20px; align-items: baseline; justify-content: space-between; }
+.meta { color: var(--muted); font-size: 12.5px; }
+.hosts { display: flex; flex-wrap: wrap; gap: 6px; }
+.hosts button { font: inherit; font-size: 13px; padding: 5px 12px; border-radius: 999px; border: 1px solid var(--line);
+  background: var(--panel); color: var(--fg); cursor: pointer; }
+.hosts button[aria-pressed="true"] { background: var(--accent); border-color: var(--accent); color: var(--bg); }
+.hosts button:focus-visible, .crumbs button:focus-visible, svg path:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.panel { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 16px; min-width: 0; }
+.vols { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 12px 20px; }
+.vol .bar { height: 8px; border-radius: 4px; background: var(--line); overflow: hidden; margin: 4px 0 2px; }
+.vol .bar i { display: block; height: 100%; background: var(--ok); }
+.vol .bar i.warn { background: var(--warn); } .vol .bar i.crit { background: var(--crit); }
+.vol .k { display: flex; justify-content: space-between; gap: 8px; font-size: 12.5px; }
+.vol .k span:first-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mapgrid { display: grid; grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr); gap: 20px; }
+@media (max-width: 860px) { .mapgrid { grid-template-columns: minmax(0, 1fr); } }
+.crumbs { display: flex; flex-wrap: wrap; gap: 2px 4px; font-family: var(--mono); font-size: 12px; margin-bottom: 8px; word-break: break-all; }
+.crumbs button { font: inherit; background: none; border: 0; color: var(--accent); cursor: pointer; padding: 0 2px; }
+.crumbs span { color: var(--muted); }
+#map { width: 100%; max-width: 640px; aspect-ratio: 1; display: block; margin: 0 auto; }
+#map path { stroke: var(--panel); stroke-width: 0.6; cursor: pointer; }
+#map path:hover { filter: brightness(1.12); }
+#map text { fill: var(--fg); font-family: var(--sans); pointer-events: none; }
+.tip { position: fixed; pointer-events: none; background: var(--fg); color: var(--bg); font-size: 12px; padding: 6px 9px;
+  border-radius: 6px; max-width: 420px; word-break: break-all; z-index: 20; }
+.scroll { overflow-x: auto; }
+table { width: 100%; border-collapse: collapse; font-size: 12.5px; }
+th { text-align: left; font-weight: 500; color: var(--muted); border-bottom: 1px solid var(--line); padding: 4px 6px; white-space: nowrap; }
+td { border-bottom: 1px solid var(--line); padding: 4px 6px; vertical-align: top; }
+td.r, th.r { text-align: right; white-space: nowrap; }
+td.p { font-family: var(--mono); font-size: 11.5px; word-break: break-all; }
+tr.click { cursor: pointer; } tr.click:hover td { background: color-mix(in srgb, var(--accent) 8%, transparent); }
+.sw { display: inline-block; width: 9px; height: 9px; border-radius: 2px; margin-right: 6px; vertical-align: 0; }
+.mini { display: inline-block; height: 6px; background: var(--accent); border-radius: 3px; opacity: .7; vertical-align: middle; }
+.cols { display: grid; grid-template-columns: repeat(auto-fit, minmax(340px, 1fr)); gap: 20px; }
+@media (max-width: 420px) { .cols { grid-template-columns: minmax(0, 1fr); } }
+details summary { cursor: pointer; }
+details ul { margin: 4px 0 6px; padding-left: 18px; font-family: var(--mono); font-size: 11.5px; word-break: break-all; }
+</style>
+
+<main>
+  <header>
+    <div><h1 id="title">Fleet Disk Map</h1><div class="meta" id="meta"></div></div>
+    <nav class="hosts" id="hosts" aria-label="Host"></nav>
+  </header>
+  <section class="panel"><h2>Volumes</h2><div class="vols" id="vols"></div></section>
+  <section class="mapgrid">
+    <div class="panel"><h2>Disk map</h2><div class="crumbs" id="crumbs"></div><svg id="map" viewBox="-310 -310 620 620" role="img" aria-label="Radial disk usage map"></svg>
+      <div class="meta">Click a segment to zoom in, the center to go up. Gray = files stored directly in that folder.</div></div>
+    <div class="panel"><h2 id="childhead">Contents</h2><div class="scroll"><table id="children"></table></div></div>
+  </section>
+  <section class="cols">
+    <div class="panel"><h2>Regenerable / cache candidates</h2><div id="cats"></div></div>
+    <div class="panel"><h2>By file age (last modified)</h2><div class="scroll"><table id="age"></table></div>
+      <h2 style="margin-top:18px">By extension</h2><div class="scroll"><table id="ext"></table></div></div>
+  </section>
+  <section class="panel"><h2>Largest files</h2><div class="scroll"><table id="files"></table></div></section>
+</main>
+<div class="tip" id="tip" hidden></div>
+
+<script>
+const DATA = /*__DATA__*/[];
+const $ = (id) => document.getElementById(id);
+const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
+const fmt = (b) => { const u = ["B","KB","MB","GB","TB","PB"]; let i = 0; while (b >= 1024 && i < u.length - 1) { b /= 1024; i++; } return (i ? b.toFixed(b < 10 ? 2 : b < 100 ? 1 : 0) : b) + " " + u[i]; };
+const pct = (a, b) => b ? (100 * a / b).toFixed(1) + "%" : "–";
+const sep = (r) => (r.os === "windows" ? "\\" : "/");
+let host = 0, stack = [];
+
+function own(n) { return Math.max(0, n.s - (n.c || []).reduce((a, c) => a + c.s, 0)); }
+function joinPath(r, parts) { const s = sep(r); return parts.reduce((a, p) => a.endsWith(s) ? a + p : a + s + p); }
+
+function selectHost(i) {
+  host = i; const r = DATA[i]; stack = [r.tree];
+  try { localStorage.setItem("fleetdu-host", r.host); } catch (e) {}
+  [...$("hosts").children].forEach((b, j) => b.setAttribute("aria-pressed", String(j === i)));
+  $("meta").textContent = `${r.host} · ${r.os} · scanned ${r.scanned_at.replace("T", " ").replace("Z", " UTC")} · ${fmt(r.total_bytes)} in ${r.files.toLocaleString()} files / ${r.dirs.toLocaleString()} folders · ${(r.elapsed_ms / 1000).toFixed(1)} s on ${r.threads} threads` + (r.errors ? ` · ${r.errors.toLocaleString()} unreadable` : "");
+  $("vols").innerHTML = r.volumes.map((v) => { const used = v.total - v.free, p = v.total ? used / v.total : 0;
+    return `<div class="vol"><div class="k"><span class="mono">${esc(v.mount)}</span><span class="num">${(p * 100).toFixed(0)}%</span></div><div class="bar"><i class="${p > .9 ? "crit" : p > .8 ? "warn" : ""}" style="width:${(p * 100).toFixed(1)}%"></i></div><div class="k meta"><span>${fmt(used)} used</span><span class="num">${fmt(v.free)} free</span></div></div>`; }).join("") || `<div class="meta">No volume data</div>`;
+  renderCats(r); renderAge(r); renderExt(r); renderFiles(r); draw();
+}
+
+function hueFor(i, n) { return (210 + i * 360 / Math.max(n, 1)) % 360; }
+function arc(r0, r1, a0, a1) {
+  const big = a1 - a0 > Math.PI ? 1 : 0, p = (r, a) => `${(r * Math.sin(a)).toFixed(2)} ${(-r * Math.cos(a)).toFixed(2)}`;
+  if (a1 - a0 >= 2 * Math.PI - 1e-6) a1 = a0 + 2 * Math.PI - 1e-4;
+  return `M${p(r1, a0)}A${r1} ${r1} 0 ${big} 1 ${p(r1, a1)}L${p(r0, a1)}A${r0} ${r0} 0 ${big} 0 ${p(r0, a0)}Z`;
+}
+
+function draw() {
+  const r = DATA[host], focus = stack[stack.length - 1], svg = $("map"), RINGS = 6, R0 = 70, W = 38;
+  let out = [`<circle r="${R0 - 4}" fill="var(--line)" style="cursor:${stack.length > 1 ? "pointer" : "default"}" id="center"></circle>`,
+    `<text text-anchor="middle" y="-4" font-size="13" font-weight="600">${esc(fmt(focus.s))}</text>`,
+    `<text text-anchor="middle" y="14" font-size="10.5" style="fill:var(--muted)">${esc(focus.n.length > 22 ? focus.n.slice(0, 21) + "…" : focus.n)}</text>`];
+  const segs = [];
+  function rec(n, depth, a0, a1, hue, path) {
+    if (depth > RINGS || !n.s) return;
+    let a = a0; const kids = (n.c || []).slice(), o = own(n);
+    if (o > 0 && depth <= RINGS) kids.push({ n: "(files)", s: o, files: true });
+    kids.forEach((k, i) => {
+      const span = (a1 - a0) * k.s / n.s; if (span < 0.004) { a += span; return; }
+      const h = depth === 1 ? hueFor(i, kids.length) : hue;
+      const light = k.files ? null : `hsl(${h} ${Math.max(28, 62 - depth * 6)}% calc(var(--ring-l) + ${depth * 4}%))`;
+      segs.push({ d: arc(R0 + (depth - 1) * W, R0 + depth * W - 1, a, a + span), fill: light || "var(--line)", node: k, path: path.concat(k.n), files: !!k.files });
+      if (!k.files) rec(k, depth + 1, a, a + span, h, path.concat(k.n));
+      a += span;
+    });
+  }
+  rec(focus, 1, 0, 2 * Math.PI, 210, stack.map((n) => n.n));
+  segs.forEach((s, i) => out.push(`<path d="${s.d}" fill="${s.fill}" data-i="${i}" tabindex="${s.files ? -1 : 0}"></path>`));
+  svg.innerHTML = out.join("");
+  const tip = $("tip");
+  svg.querySelectorAll("path").forEach((p) => {
+    const s = segs[+p.dataset.i];
+    p.addEventListener("mousemove", (e) => { tip.hidden = false; tip.innerHTML = `<b>${esc(fmt(s.node.s))}</b> · ${pct(s.node.s, focus.s)} of view · ${pct(s.node.s, r.total_bytes)} of scan<br>${esc(joinPath(r, s.path))}`;
+      tip.style.left = Math.min(e.clientX + 14, innerWidth - tip.offsetWidth - 8) + "px"; tip.style.top = (e.clientY + 14) + "px"; });
+    p.addEventListener("mouseleave", () => { tip.hidden = true; });
+    const go = () => { if (s.files || !(s.node.c || []).length) return; tip.hidden = true; zoomTo(s.path.slice(stack.length)); };
+    p.addEventListener("click", go); p.addEventListener("keydown", (e) => { if (e.key === "Enter") go(); });
+  });
+  $("center").addEventListener("click", () => { if (stack.length > 1) { stack.pop(); draw(); } });
+  $("crumbs").innerHTML = stack.map((n, i) => i === stack.length - 1 ? `<span>${esc(n.n)}</span>` : `<button data-i="${i}">${esc(n.n)}</button><span>›</span>`).join("");
+  $("crumbs").querySelectorAll("button").forEach((b) => b.addEventListener("click", () => { stack = stack.slice(0, +b.dataset.i + 1); draw(); }));
+  renderChildren(r, focus);
+}
+
+function zoomTo(names) { for (const nm of names) { const nx = (stack[stack.length - 1].c || []).find((c) => c.n === nm); if (!nx) break; stack.push(nx); } draw(); }
+
+function renderChildren(r, focus) {
+  $("childhead").textContent = `Contents of ${focus.n}`;
+  const kids = (focus.c || []).slice(); const o = own(focus); if (o) kids.push({ n: "(files in this folder)", s: o, files: true });
+  kids.sort((a, b) => b.s - a.s); const max = kids.length ? kids[0].s : 1;
+  $("children").innerHTML = `<thead><tr><th>Folder</th><th class="r">Size</th><th class="r">Share</th><th class="r">Files</th></tr></thead><tbody>` +
+    kids.slice(0, 60).map((k, i) => `<tr class="${k.files || !(k.c || []).length ? "" : "click"}" data-n="${esc(k.n)}"><td class="p"><span class="mini" style="width:${Math.max(2, 48 * k.s / max)}px"></span> ${esc(k.n)}</td><td class="r">${fmt(k.s)}</td><td class="r">${pct(k.s, focus.s)}</td><td class="r">${k.f ? k.f.toLocaleString() : ""}</td></tr>`).join("") + `</tbody>`;
+  $("children").querySelectorAll("tr.click").forEach((tr) => tr.addEventListener("click", () => zoomTo([tr.dataset.n])));
+}
+
+function renderCats(r) {
+  const total = r.categories.reduce((a, c) => a + c.bytes, 0);
+  $("cats").innerHTML = `<div class="meta" style="margin-bottom:6px">${fmt(total)} across ${r.categories.length} kinds of folder that tools can usually rebuild or re-download. Check before deleting.</div>` +
+    r.categories.map((c) => `<details><summary><span class="num">${fmt(c.bytes)}</span> · ${esc(c.name)} <span class="meta">(${c.count.toLocaleString()} folders)</span></summary><ul>${c.top.map(([p, s]) => `<li>${fmt(s)} · ${esc(p)}</li>`).join("")}</ul></details>`).join("");
+}
+function renderAge(r) {
+  const t = r.age_buckets.reduce((a, b) => a + b[1], 0);
+  $("age").innerHTML = `<thead><tr><th>Age</th><th class="r">Size</th><th class="r">Share</th><th class="r">Files</th></tr></thead><tbody>` +
+    r.age_buckets.map(([l, b, n]) => `<tr><td>${esc(l)}</td><td class="r">${fmt(b)}</td><td class="r">${pct(b, t)}</td><td class="r">${n.toLocaleString()}</td></tr>`).join("") + `</tbody>`;
+}
+function renderExt(r) {
+  $("ext").innerHTML = `<thead><tr><th>Ext</th><th class="r">Size</th><th class="r">Share</th><th class="r">Files</th></tr></thead><tbody>` +
+    r.extensions.slice(0, 20).map(([e, b, n]) => `<tr><td class="mono">${esc(e)}</td><td class="r">${fmt(b)}</td><td class="r">${pct(b, r.total_bytes)}</td><td class="r">${n.toLocaleString()}</td></tr>`).join("") + `</tbody>`;
+}
+function renderFiles(r) {
+  $("files").innerHTML = `<thead><tr><th>Path</th><th class="r">Size</th><th class="r">Age</th></tr></thead><tbody>` +
+    r.top_files.slice(0, 80).map(([p, s, a]) => `<tr><td class="p">${esc(p)}</td><td class="r">${fmt(s)}</td><td class="r">${a}d</td></tr>`).join("") + `</tbody>`;
+}
+
+$("hosts").innerHTML = DATA.map((r, i) => `<button type="button" aria-pressed="false" data-i="${i}">${esc(r.host)}</button>`).join("");
+$("hosts").querySelectorAll("button").forEach((b) => b.addEventListener("click", () => selectHost(+b.dataset.i)));
+if (DATA.length) {
+  let start = 0; try { const h = localStorage.getItem("fleetdu-host"); const j = DATA.findIndex((r) => r.host === h); if (j >= 0) start = j; } catch (e) {}
+  selectHost(start);
+}
+</script>
