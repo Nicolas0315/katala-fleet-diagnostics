@@ -51,7 +51,7 @@ jobs:
         run: ./scripts/check-read-only-boundary.ps1
       - if: runner.os != 'Windows'
         shell: bash
-        run: ./scripts/check-read-only-boundary.sh
+        run: bash ./scripts/check-read-only-boundary.sh
   fleetdu:
     defaults:
       run:
