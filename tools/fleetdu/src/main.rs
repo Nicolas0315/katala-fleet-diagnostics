@@ -31,6 +31,9 @@ enum Cmd {
         /// 出力 JSON (省略時は stdout)
         #[arg(short, long)]
         out: Option<PathBuf>,
+        /// ホスト名・パスを含まない容量サマリーを出力する
+        #[arg(long, conflicts_with = "html")]
+        summary: bool,
         /// 同時に HTML も書く
         #[arg(long)]
         html: Option<PathBuf>,
@@ -127,6 +130,31 @@ struct Category {
     top: Vec<(String, u64)>,
 }
 
+#[derive(Serialize)]
+struct StorageSummary {
+    schema: &'static str,
+    observed_at_ms: u128,
+    allocated_bytes: u64,
+    files: u64,
+    directories: u64,
+    errors: u64,
+    categories: Vec<SummaryCategory>,
+}
+
+#[derive(Serialize)]
+struct SummaryCategory {
+    kind: &'static str,
+    allocated_bytes: u64,
+    directories: u64,
+}
+
+#[derive(Serialize)]
+#[serde(untagged)]
+enum ScanOutput {
+    Full(Box<Report>),
+    Summary(StorageSummary),
+}
+
 #[derive(Serialize, Deserialize)]
 struct Report {
     host: String,
@@ -166,6 +194,7 @@ const AGE_LABELS: [&str; 6] = ["<30d", "30-90d", "90d-1y", "1-2y", "2-5y", ">5y"
 const AGE_LIMITS_DAYS: [u64; 5] = [30, 90, 365, 730, 1825];
 
 struct Ctx {
+    summary: bool,
     top_n: usize,
     now: SystemTime,
     root_dev: Option<u64>,
@@ -552,6 +581,9 @@ fn walk(path: &Path, name: String, ctx: &Ctx) -> Dir {
                 };
                 d.own_files += sz;
                 d.files += 1;
+                if ctx.summary {
+                    continue;
+                }
                 let age_days = ((now - e.mtime).max(0) / 86400) as u64;
                 let ext = Path::new(&e.name)
                     .extension()
@@ -628,53 +660,66 @@ fn prune(d: &Dir, min: u64, depth: usize) -> OutNode {
 }
 
 /// 再生成できる・消しても困らない可能性が高いディレクトリの分類。
-fn classify(name: &str, parent: &str, cachedir_tag: bool) -> Option<&'static str> {
+fn classify(name: &str, parent: &str, cachedir_tag: bool) -> Option<(&'static str, &'static str)> {
     let lower = name.to_ascii_lowercase();
     Some(match lower.as_str() {
-        "node_modules" => "node_modules",
-        ".venv" | "venv" => "Python venv",
-        "__pycache__" | ".pytest_cache" | ".mypy_cache" | ".ruff_cache" => "Python cache",
-        "target" if cachedir_tag => "Rust target",
-        "deriveddata" => "Xcode DerivedData",
-        ".next" | ".nuxt" | ".turbo" | ".parcel-cache" | ".svelte-kit" => "JS build cache",
-        ".gradle" => "Gradle",
-        ".npm" | ".pnpm-store" | ".yarn" => "JS package cache",
-        "bun" if parent == ".cache" => "JS package cache",
-        "huggingface" => "HuggingFace models",
-        ".ollama" | "ollama" => "Ollama models",
-        "caches" | ".cache" | "cache" | "inetcache" | "temp" | "tmp" => "Caches/Temp",
-        "coresimulator" => "iOS Simulator",
-        "docker" | "com.docker.docker" => "Docker",
-        ".git" => ".git objects",
-        "$recycle.bin" | ".trash" => "Trash",
-        "windows.old" => "Windows.old",
-        _ if cachedir_tag => "CACHEDIR.TAG dirs",
+        "node_modules" => ("node_modules", "node_modules"),
+        ".venv" | "venv" => ("python_venv", "Python venv"),
+        "__pycache__" | ".pytest_cache" | ".mypy_cache" | ".ruff_cache" => {
+            ("python_cache", "Python cache")
+        }
+        "target" if cachedir_tag => ("rust_target", "Rust target"),
+        "deriveddata" => ("xcode_derived_data", "Xcode DerivedData"),
+        ".next" | ".nuxt" | ".turbo" | ".parcel-cache" | ".svelte-kit" => {
+            ("js_build_cache", "JS build cache")
+        }
+        ".gradle" => ("gradle", "Gradle"),
+        ".npm" | ".pnpm-store" | ".yarn" => ("js_package_cache", "JS package cache"),
+        "bun" if parent == ".cache" => ("js_package_cache", "JS package cache"),
+        "huggingface" => ("huggingface_models", "HuggingFace models"),
+        ".ollama" | "ollama" => ("ollama_models", "Ollama models"),
+        "caches" | ".cache" | "cache" | "inetcache" | "temp" | "tmp" => {
+            ("caches_temp", "Caches/Temp")
+        }
+        "coresimulator" => ("ios_simulator", "iOS Simulator"),
+        "docker" | "com.docker.docker" => ("docker", "Docker"),
+        ".git" => ("git_objects", ".git objects"),
+        "$recycle.bin" | ".trash" => ("trash", "Trash"),
+        "windows.old" => ("windows_old", "Windows.old"),
+        _ if cachedir_tag => ("cachedir_tag", "CACHEDIR.TAG dirs"),
         _ => return None,
     })
 }
 
 fn collect_categories(
     d: &Dir,
-    path: &Path,
+    path: Option<&Path>,
     parent: &str,
     out: &mut HashMap<&'static str, Category>,
 ) {
-    if let Some(cat) = classify(&d.name, parent, d.cachedir_tag) {
+    if let Some((kind, label)) = classify(&d.name, parent, d.cachedir_tag) {
         if d.size > 0 {
-            let e = out.entry(cat).or_insert_with(|| Category {
-                name: cat.into(),
+            let e = out.entry(kind).or_insert_with(|| Category {
+                name: label.into(),
                 bytes: 0,
                 count: 0,
                 top: vec![],
             });
             e.bytes += d.size;
             e.count += 1;
-            e.top.push((path.to_string_lossy().into_owned(), d.size));
+            if let Some(path) = path {
+                e.top.push((path.to_string_lossy().into_owned(), d.size));
+            }
         }
         return;
     }
     for c in &d.children {
-        collect_categories(c, &path.join(&c.name), &d.name.to_ascii_lowercase(), out);
+        collect_categories(
+            c,
+            path.map(|p| p.join(&c.name)).as_deref(),
+            &d.name.to_ascii_lowercase(),
+            out,
+        );
     }
 }
 
@@ -754,6 +799,7 @@ fn now_iso() -> String {
 
 #[allow(clippy::too_many_arguments)]
 fn scan(
+    summary: bool,
     roots: Vec<PathBuf>,
     host: Option<String>,
     min_frac: f64,
@@ -762,7 +808,7 @@ fn scan(
     threads: usize,
     cross_fs: bool,
     exclude: Vec<PathBuf>,
-) -> Report {
+) -> Result<ScanOutput, std::time::SystemTimeError> {
     let threads = if threads == 0 {
         std::thread::available_parallelism()
             .map(|n| n.get() * 2)
@@ -780,6 +826,7 @@ fn scan(
     let mut all_stats = Stats::default();
     for root in &roots {
         let ctx = Ctx {
+            summary,
             top_n: top,
             now: SystemTime::now(),
             root_dev: fs::metadata(root).ok().and_then(|m| dev_of(&m)),
@@ -799,16 +846,16 @@ fn scan(
     let mut cats: HashMap<&'static str, Category> = HashMap::new();
     for d in &tops {
         for c in &d.children {
-            collect_categories(c, &Path::new(&d.name).join(&c.name), "", &mut cats);
+            collect_categories(
+                c,
+                (!summary)
+                    .then(|| Path::new(&d.name).join(&c.name))
+                    .as_deref(),
+                "",
+                &mut cats,
+            );
         }
     }
-    let mut categories: Vec<Category> = cats.into_values().collect();
-    for c in &mut categories {
-        c.top.sort_unstable_by_key(|t| Reverse(t.1));
-        c.top.truncate(15);
-    }
-    categories.sort_unstable_by_key(|c| Reverse(c.bytes));
-
     let root_dir = if tops.len() == 1 {
         tops.pop().unwrap()
     } else {
@@ -817,6 +864,36 @@ fn scan(
         r.add_children_totals();
         r
     };
+    if summary {
+        let mut categories: Vec<_> = cats
+            .into_iter()
+            .map(|(kind, cat)| SummaryCategory {
+                kind,
+                allocated_bytes: cat.bytes,
+                directories: cat.count,
+            })
+            .collect();
+        categories.sort_unstable_by_key(|c| (Reverse(c.allocated_bytes), c.kind));
+        return Ok(ScanOutput::Summary(StorageSummary {
+            schema: "fleetdu.storage-summary.v1",
+            observed_at_ms: SystemTime::now()
+                .duration_since(SystemTime::UNIX_EPOCH)?
+                .as_millis(),
+            allocated_bytes: root_dir.size,
+            files: root_dir.files,
+            directories: root_dir.dirs,
+            errors: root_dir.errors,
+            categories,
+        }));
+    }
+
+    let mut categories: Vec<Category> = cats.into_values().collect();
+    for c in &mut categories {
+        c.top.sort_unstable_by_key(|t| Reverse(t.1));
+        c.top.truncate(15);
+    }
+    categories.sort_unstable_by_key(|c| Reverse(c.bytes));
+
     let min = ((root_dir.size as f64) * min_frac) as u64;
 
     let mut top_files: Vec<(String, u64, u64)> = all_stats
@@ -834,7 +911,7 @@ fn scan(
     extensions.sort_unstable_by_key(|e| Reverse(e.1));
     extensions.truncate(60);
 
-    Report {
+    Ok(ScanOutput::Full(Box::new(Report {
         host: host.unwrap_or_else(hostname),
         os: std::env::consts::OS.into(),
         scanned_at: now_iso(),
@@ -858,7 +935,7 @@ fn scan(
             .map(|(l, a)| (l.to_string(), a.0, a.1))
             .collect(),
         categories,
-    }
+    })))
 }
 
 /// Windows で全ファイルのハードリンクを確認するか (既定。--approx-links で無効)
@@ -875,6 +952,7 @@ fn write_html(reports: &[Report], out: &Path) -> std::io::Result<()> {
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     match Cli::parse().cmd {
         Cmd::Scan {
+            summary,
             roots,
             out,
             html,
@@ -893,25 +971,27 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             } else {
                 roots
             };
-            let r = scan(
-                roots, host, min_frac, depth, top, threads, cross_fs, exclude,
-            );
-            eprintln!(
-                "{}: {:.1} GiB, {} files, {} dirs, {} errors in {:.1}s ({} threads)",
-                r.host,
-                r.total_bytes as f64 / (1u64 << 30) as f64,
-                r.files,
-                r.dirs,
-                r.errors,
-                r.elapsed_ms as f64 / 1000.0,
-                r.threads
-            );
-            let json = serde_json::to_string(&r)?;
+            let output = scan(
+                summary, roots, host, min_frac, depth, top, threads, cross_fs, exclude,
+            )?;
+            if let ScanOutput::Full(r) = &output {
+                eprintln!(
+                    "{}: {:.1} GiB, {} files, {} dirs, {} errors in {:.1}s ({} threads)",
+                    r.host,
+                    r.total_bytes as f64 / (1u64 << 30) as f64,
+                    r.files,
+                    r.dirs,
+                    r.errors,
+                    r.elapsed_ms as f64 / 1000.0,
+                    r.threads
+                );
+            }
+            let json = serde_json::to_string(&output)?;
             match out {
                 Some(p) => fs::write(p, &json)?,
                 None => println!("{json}"),
             }
-            if let Some(h) = html {
+            if let (Some(h), ScanOutput::Full(r)) = (html, output) {
                 write_html(std::slice::from_ref(&r), &h)?;
             }
         }

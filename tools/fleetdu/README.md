@@ -13,6 +13,12 @@ fleetdu.exe scan C:\ D:\ --host rtx4090 -o rtx4090.json
 fleetdu report my-mac.json rtx4090.json -o fleet.html
 ```
 
+## GPUI 用の容量サマリー
+
+`fleetdu scan --summary ./workspace` は走査終了時の Unix ミリ秒、割当バイト、ファイル数、ディレクトリ数、読み取りエラー数、カテゴリ別の割当バイトと該当ディレクトリ数を JSON で出力します。スキーマは `fleetdu.storage-summary.v1` です。カテゴリは原票と同じ外側の分類で集計し、対象がない場合は空配列になります。エラーがある場合の容量は読み取れた範囲の合計です。
+
+`--out` を指定すると同じサマリーをファイルへ書きます。サマリーと `--html` は併用できません。
+
 ## 数え方
 
 - macOS は `getattrlistbulk` でディレクトリ内の属性を一括取得し、割り当て済みサイズで数える。ハードリンクは (dev, inode) で一度だけ数える。APFS クローンは区別しないので二重に数える。
